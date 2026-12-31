@@ -217,17 +217,16 @@ def test_channel_caption_matches_final_format_and_hides_internal_ids():
         },
         public_listing_id="QL-PP-A2B3",
     )
-    assert text == (
-        "🏡 炳发城｜2房2卫\n"
-        "💵 $800/月\n\n"
-        "🏢 公寓｜95㎡｜19楼\n"
-        "🗝️ 押一付一｜一年起租\n\n"
+    assert text.startswith(
+        "<b>出租 · 公寓｜炳发城</b>\n"
+        "<b>$800/月</b>　2房2卫\n"
+        "押一付一 · 合同一年起租\n"
         "🟢 当前可预约　QL-PP-A2B3\n\n"
-        "#炳发城 #2房 #600至800"
+        "🔔 没找到合适的？"
     )
+    assert "start=need" in text and "@Jinbianzufanz" in text
     assert "l_999" not in text
     assert "OFF_SECRET" not in text
-    assert "#炳发城 #2房 #600至800" in text
 
 
 def test_channel_caption_missing_fields_leave_no_empty_separators():
@@ -249,9 +248,9 @@ def test_channel_caption_missing_fields_leave_no_empty_separators():
         },
         public_listing_id="QL-PP-A2B3",
     )
-    assert "🏡 BKK1｜3房" in text
-    assert "🏢 排屋｜12层楼" in text
-    assert "🗝️ 一年起租" in text
+    assert "<b>出租 · 排屋｜BKK1</b>" in text
+    assert "<b>$1,200/月</b>　3房" in text
+    assert "\n合同一年起租\n" in text
     assert "｜｜" not in text
     assert "｜\n" not in text
     assert "None" not in text

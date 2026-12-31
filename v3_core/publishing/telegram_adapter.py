@@ -32,12 +32,12 @@ class TelegramBotLike(Protocol):
 
 
 def build_channel_keyboard(
-    actions: dict[str, str], *, inventory_status: object = "active", area: object = ""
+    actions: dict[str, str], *, inventory_status: object = "active", area: object = "", photo_count: int | None = None
 ) -> InlineKeyboardMarkup:
     rows = [
         [InlineKeyboardButton(label, url=url) for label, url in row]
         for row in official_channel_button_spec(
-            actions, inventory_status=inventory_status, area=area
+            actions, inventory_status=inventory_status, area=area, photo_count=photo_count
         )
     ]
     return InlineKeyboardMarkup(rows)
@@ -89,6 +89,7 @@ class TelegramChannelAdapter:
             command.actions,
             inventory_status=command.inventory_status,
             area=command.area_key,
+            photo_count=len(gallery) or None,
         )
         return cover, tuple(gallery), keyboard
 

@@ -52,7 +52,7 @@ class FakeAdapter:
     async def send(self, command):
         self.command = command
         labels = _labels(build_channel_keyboard(command.actions, inventory_status=command.inventory_status))
-        assert labels == ["📋 房源详情", "📅 在线预约", "💬 咨询这套"]
+        assert labels == ["📸 看全部实拍", "📋 房源详情", "📅 预约看房", "💬 咨询这套"]
         return {"caption_message_id": "99"}
 
 

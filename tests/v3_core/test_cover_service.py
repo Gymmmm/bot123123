@@ -200,15 +200,15 @@ def test_production_cover_uses_clean_composite_sources_not_branded_gallery(tmp_p
         media=media,
     )
     with Image.open(result.output_path).convert("RGB") as rendered:
-        assert rendered.size == (1080, 1350)
-        # One large hero and two supporting cells use only approved clean
-        # sources. The rejected blue branded gallery file never enters it.
-        hero = rendered.getpixel((300, 250))
-        upper_right = rendered.getpixel((300, 950))
-        lower_right = rendered.getpixel((800, 950))
-    assert hero[0] > hero[1] and hero[0] > hero[2]
-    assert upper_right[1] > upper_right[0] and upper_right[1] > upper_right[2]
-    assert lower_right[0] > lower_right[2] and lower_right[1] > lower_right[2]
+        assert rendered.size == (1500, 1000)
+        assert result.style == 'navy_card'
+        pixels = [rendered.getpixel((x, y)) for x in range(0, 1500, 10) for y in range(0, 1000, 10)]
+    def close(px, target):
+        return all(abs(px[i] - target[i]) <= 12 for i in range(3))
+    # Approved clean supporting photos (green, yellow) are used; the rejected blue gallery file is not.
+    assert any(close(px, (20, 200, 20)) for px in pixels)
+    assert any(close(px, (200, 180, 20)) for px in pixels)
+    assert not any(close(px, (20, 20, 200)) for px in pixels)
 
 
 def test_production_cover_rejects_fewer_than_three_approved_photos(tmp_path):
@@ -238,11 +238,13 @@ def test_production_cover_rejects_fewer_than_three_approved_photos(tmp_path):
         cover_gallery_labels=("客厅",),
     )
 
-    with pytest.raises(ValueError, match="cover_requires_3_approved_photos"):
-        CoverRenderService(
-            reader=InventoryReader(str(db)), output_dir=tmp_path / "covers"
-        ).render(
-            listing_id="l_few",
-            offer_id=str(offer["offer_id"]),
-            media=media,
-        )
+    # 2026-12-31 navy collage: one or two photos render a hero-only / hero+thumb cover.
+    rendered_few = CoverRenderService(
+        reader=InventoryReader(str(db)), output_dir=tmp_path / "covers"
+    ).render(
+        listing_id="l_few",
+        offer_id=str(offer["offer_id"]),
+        media=media,
+    )
+    with Image.open(rendered_few.output_path) as image:
+        assert image.size == (1500, 1000)

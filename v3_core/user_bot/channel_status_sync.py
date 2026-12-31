@@ -95,6 +95,14 @@ def caption_with_appointment_status(
     return "\n".join(parts).strip()[:1024]
 
 
+def _gallery_count(raw: object) -> int | None:
+    try:
+        items = json.loads(str(raw or '[]'))
+    except (TypeError, ValueError):
+        return None
+    return len(items) if isinstance(items, list) and items else None
+
+
 def appointment_channel_keyboard(
     *,
     username: str,
@@ -102,13 +110,14 @@ def appointment_channel_keyboard(
     status: str,
     advisor_url: str,
     area: str = "",
+    photo_count: int | None = None,
 ) -> InlineKeyboardMarkup:
     actions = official_channel_action_urls(
         username, public_listing_id, advisor_url=advisor_url
     )
     rows = [
         [InlineKeyboardButton(label, url=url) for label, url in row]
-        for row in official_channel_button_spec(actions, inventory_status=status, area=area)
+        for row in official_channel_button_spec(actions, inventory_status=status, area=area, photo_count=photo_count)
     ]
     return InlineKeyboardMarkup(rows)
 
@@ -160,7 +169,7 @@ class V3AppointmentChannelSynchronizer:
             row = conn.execute(
                 """SELECT pi.id AS publication_row_id,pi.channel_chat_id,
                           pi.channel_message_id,pi.post_text,pi.listing_id AS publication_listing_id,
-                          p.listing_id AS package_listing_id,p.snapshot_json,p.actions_json,
+                          p.listing_id AS package_listing_id,p.snapshot_json,p.actions_json,p.gallery_json,
                           l.inventory_status,l.public_listing_id AS live_public_listing_id,\n                          l.public_location_key
                    FROM publication_instances pi
                    JOIN publication_packages_v3 p ON p.package_id=pi.package_id
@@ -226,6 +235,7 @@ class V3AppointmentChannelSynchronizer:
                 status=target,
                 advisor_url=self.advisor_url,
                 area=str(row.get("public_location_key") or ""),
+                photo_count=_gallery_count(row.get("gallery_json")),
             )
             bot = self.bot_factory(self.publisher_bot_token)
             await bot.edit_message_caption(

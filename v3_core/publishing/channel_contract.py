@@ -17,8 +17,8 @@ from .public_ids import normalize_public_id
 CHANNEL_ACTION_ORDER = ("details", "photos", "book", "consult")
 CHANNEL_CTA_LABELS = {
     "details": "📋 房源详情",
-    "photos": "📸 查看实拍",  # kept for package/compat; not shown on channel keyboard
-    "book": "📅 在线预约",
+    "photos": "📸 看全部实拍",
+    "book": "📅 预约看房",
     "consult": "💬 咨询这套",
     "find": "🏠 帮我找房",
     "more": "🔎 更多房源",
@@ -198,6 +198,15 @@ def official_channel_cta_keys(inventory_status: object = "active") -> tuple[str,
     return ("find", "more", "consult")
 
 
+def photos_button_label(photo_count: int | None = None) -> str:
+    try:
+        count = int(photo_count or 0)
+    except (TypeError, ValueError):
+        count = 0
+    base = CHANNEL_CTA_LABELS["photos"]
+    return f"{base}（{count}张）" if count > 0 else base
+
+
 def _bot_from_details_url(details_url: str) -> str:
     details = urlparse(details_url)
     return details.path.strip("/")
@@ -208,6 +217,7 @@ def official_channel_button_spec(
     *,
     inventory_status: object = "active",
     area: object = "",
+    photo_count: int | None = None,
 ) -> tuple[tuple[tuple[str, str], ...], ...]:
     """Channel CTA rows route stale inventory back to live inventory."""
     verified = official_channel_action_identity(actions)
@@ -216,10 +226,12 @@ def official_channel_button_spec(
     consult_btn = (CHANNEL_CTA_LABELS["consult"], verified["consult"])
 
     if inventory_status_bookable(status):
-        return (
-            (details_btn, (CHANNEL_CTA_LABELS["book"], verified["book"])),
-            (consult_btn,),
-        )
+        rows: list[tuple[tuple[str, str], ...]] = []
+        if verified.get("photos"):
+            rows.append(((photos_button_label(photo_count), verified["photos"]),))
+        rows.append((details_btn, (CHANNEL_CTA_LABELS["book"], verified["book"])))
+        rows.append((consult_btn,))
+        return tuple(rows)
     bot = _bot_from_details_url(verified["details"])
     find_btn = (CHANNEL_CTA_LABELS["find"], build_bot_start_url(bot, "find"))
     clean_area = str(area or "").strip()

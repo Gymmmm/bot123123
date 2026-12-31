@@ -53,7 +53,7 @@ from .transition_views import TransitionViewService
 
 
 BROADCAST_START_SHORTCUTS = frozenset(
-    {"find_home", "latest", "advisor", "budget", "appointments", "assurance", "service"}
+    {"find_home", "need", "latest", "advisor", "budget", "appointments", "assurance", "service"}
 )
 
 
@@ -396,7 +396,7 @@ async def _handle_broadcast_shortcut(
     if message is None or not isinstance(user_data, dict):
         raise ValueError("broadcast_shortcut_missing_telegram_context")
 
-    if payload in {"find_home", "budget"}:
+    if payload in {"find_home", "need", "budget"}:
         plan = _search_entry_plan()
         view = transition_views.search_budget() if payload == "budget" else transition_views.build(plan)
         await message.reply_text(view.text, parse_mode=ParseMode.HTML, reply_markup=build_transition_keyboard(view))

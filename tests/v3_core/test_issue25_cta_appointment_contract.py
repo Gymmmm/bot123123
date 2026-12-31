@@ -102,22 +102,23 @@ def test_channel_ctas_and_sync_contract_share_one_real_listing():
     rows = official_channel_button_spec(urls, inventory_status="active")
     assert CHANNEL_CTA_LABELS == {
         "details": "📋 房源详情",
-        "photos": "📸 查看实拍",
-        "book": "📅 在线预约",
+        "photos": "📸 看全部实拍",
+        "book": "📅 预约看房",
         "consult": "💬 咨询这套",
         "find": "🏠 帮我找房",
         "more": "🔎 更多房源",
         "similar": "🔎 更多房源",
     }
     assert [[label for label, _ in row] for row in rows] == [
-        ["📋 房源详情", "📅 在线预约"], ["💬 咨询这套"],
+        ["📸 看全部实拍"], ["📋 房源详情", "📅 预约看房"], ["💬 咨询这套"],
     ]
     assert urls["details"] == f"https://t.me/QiaoLianBot?start=property_{PUBLIC_ID}_details"
     assert urls["photos"] == f"https://t.me/QiaoLianBot?start=property_{PUBLIC_ID}_photos"
     assert urls["book"] == f"https://t.me/QiaoLianBot?start=property_{PUBLIC_ID}_book"
     assert urls["consult"] == f"https://t.me/QiaoLianBot?start=property_{PUBLIC_ID}_contact"
     # 「房源详情」先进入统一详情，再由详情打开实拍。
-    assert rows[0][0][1] == urls["details"]
+    assert rows[0][0][1] == urls["photos"]
+    assert rows[1][0][1] == urls["details"]
     synced = official_channel_button_spec(urls, inventory_status="reserved")
     assert synced == rows
     unbookable = official_channel_button_spec(urls, inventory_status="pending", area="BKK1")

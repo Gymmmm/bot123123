@@ -9,6 +9,7 @@ import re
 from typing import Any
 
 from .formatting import display_floor, display_layout, display_property_type
+from .channel_contract import build_bot_start_url
 from .public_ids import normalize_public_id
 
 _EMPTY_FACTS = {
@@ -94,20 +95,53 @@ def _price_tag(amount: int) -> str:
     return "1500以上"
 
 
+def _user_bot_username() -> str:
+    import os
+    return str(os.environ.get("USER_BOT_USERNAME") or "XxxXiaopengbot").strip().lstrip("@")
+
+
+def _lead_cta_line() -> str:
+    url = build_bot_start_url(_user_bot_username(), "need")
+    return f'🔔 没找到合适的？<a href="{url}">私信找房助手</a>留下预算和区域，新房源第一时间推给你'
+
+
+def _channel_footer_line() -> str:
+    import os
+    channel = str(os.environ.get("CHANNEL_USERNAME") or os.environ.get("CHANNEL_ID") or "@Jinbianzufanz").strip().lstrip("@")
+    if not channel or not channel.replace("_", "").isalnum():
+        return ""
+    return f'🏠 侨联地产 · <a href="https://t.me/{channel}">@{channel}</a>'
+
+
+def _available_text(value: Any) -> str:
+    text = _clean(value, 24)
+    if not text:
+        return ""
+    text = text.strip("：: ，,。")
+    if not text or text.lower() in _EMPTY_FACTS:
+        return ""
+    # Source captions sometimes put a utility allowance after 入住时间 (e.g. "1K以内").
+    if re.search(r"\d\s*(?:k|K|$|美元|美金)|以内|电费|水费|物业", text) and not re.search(r"入住|随时|即可|号|月|日", text):
+        return ""
+    return text
+
+
 def render_channel_caption(*, listing: dict[str, Any], offer: dict[str, Any], public_listing_id: object, status: str | None = None, adviser_note: str = "") -> str:
+    """精简速读 caption: type/location, price + layout, payment/contract/availability, status.
+
+    Unknown fields are omitted entirely (no placeholders, no empty lines).
+    """
     public_id = normalize_public_id(public_listing_id)
     if not public_id:
         raise ValueError("valid public_listing_id is required")
     project = _clean(listing.get("project_name") or listing.get("project"), 28)
     area = _clean(listing.get("public_location_display") or listing.get("area"), 28)
-    heading = project if project and project not in _GENERIC_HEADINGS else area
-    if not heading:
-        heading = "金边房源"
-    property_type_raw = _clean(listing.get("property_type"), 24)
-    property_type = _clean(display_property_type(property_type_raw), 24)
+    place = project if project and project not in _GENERIC_HEADINGS else area
+    if project and area and area not in project and project not in area and len(project) + len(area) <= 22:
+        place = f"{area}{project}" if area.endswith(("路", "区")) else place
+    property_type = _clean(display_property_type(_clean(listing.get("property_subtype") or listing.get("property_type"), 24)), 24)
     raw_layout = listing.get("layout") or ""
     layout = _clean(display_layout(raw_layout, property_type), 20)
-    heading_line = "｜".join(value for value in (heading, layout) if value)
     offer_type = str(offer.get("offer_type") or "rent").strip().lower()
     if offer_type == "rent":
         price = offer.get("monthly_rent_usd")
@@ -120,31 +154,33 @@ def render_channel_caption(*, listing: dict[str, Any], offer: dict[str, Any], pu
     except (TypeError, ValueError):
         amount = 0
     price_text = f"${amount:,}" + ("/月" if offer_type == "rent" else "") if amount > 0 else ""
-    size = _display_size(listing.get("size_sqm") or listing.get("size"))
-    floor = _clean(display_floor(_clean(listing.get("floor"), 16), property_type), 18)
-    property_bits = [value for value in (property_type, size, floor) if value]
-    deposit = _clean(offer.get("payment_terms") or offer.get("deposit_terms"), 20)
-    contract = _normalize_contract(offer.get("contract_term"))
-    deposit_contract = "｜".join(value for value in (deposit, contract) if value)
+
+    deal = "出租" if offer_type == "rent" else "出售"
+    head_left = " · ".join(v for v in (deal, property_type) if v)
+    heading = "｜".join(v for v in (head_left, place) if v)
+    lines = [f"<b>{heading}</b>"]
+    second = "　".join(v for v in ((f"<b>{price_text}</b>" if price_text else ""), layout) if v)
+    if second:
+        lines.append(second)
+    if offer_type == "rent":
+        deposit = _clean(offer.get("payment_terms") or offer.get("deposit_terms"), 20)
+        contract = _normalize_contract(offer.get("contract_term"))
+        if contract and not contract.startswith("合同"):
+            contract = f"合同{contract}"
+        available = _available_text(offer.get("available_date") or listing.get("available_date"))
+        terms = " · ".join(v for v in (deposit, contract) if v)
+        if available:
+            terms = " · ".join(v for v in (terms, f"可入住：{available}") if v)
+        if terms:
+            lines.append(terms)
     effective_status = str(status if status is not None else listing.get("inventory_status") or "pending")
-    sections: list[str] = []
-    top_lines = [f"🏡 {heading_line}"]
-    if price_text:
-        top_lines.append(f"💵 {price_text}")
-    sections.append("\n".join(top_lines))
-    fact_lines: list[str] = []
-    if property_bits:
-        fact_lines.append(f"🏢 {'｜'.join(property_bits)}")
-    if offer_type == "rent" and deposit_contract:
-        fact_lines.append(f"🗝️ {deposit_contract}")
-    if fact_lines:
-        sections.append("\n".join(fact_lines))
-    sections.append(_status_line(effective_status, public_id))
-    tags = [_hashtag(area), _hashtag(_layout_tag(raw_layout, property_type)), _hashtag(_price_tag(amount))]
-    tags = [tag for tag in tags if tag]
-    if tags:
-        sections.append(" ".join(tags))
-    return "\n\n".join(sections).strip()[:1024]
+    lines.append(_status_line(effective_status, public_id))
+    lines.append("")
+    lines.append(_lead_cta_line())
+    footer = _channel_footer_line()
+    if footer:
+        lines.append(footer)
+    return "\n".join(lines).strip()[:1024]
 
 
 __all__ = ["channel_status_presentation", "render_channel_caption"]

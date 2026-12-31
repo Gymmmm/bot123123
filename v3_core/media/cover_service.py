@@ -7,6 +7,7 @@ injectable so rendering contracts can be tested independently. Pillow is the pro
 from __future__ import annotations
 
 from dataclasses import dataclass
+import hashlib
 from pathlib import Path
 from typing import Callable
 
@@ -36,6 +37,21 @@ def cover_terms(offer: dict) -> str:
     for prefix in ("租期", "合同"):
         contract = contract.removeprefix(prefix).lstrip(":： ")
     return " · ".join(part for part in (deposit, contract) if part)
+
+
+def _clean_term(value: object) -> str:
+    text = " ".join(str(value or "").split())
+    return "" if text.lower() in _EMPTY_TERMS else text[:16]
+
+
+def _normalize_contract_label(value: str) -> str:
+    text = str(value or "").strip()
+    for prefix in ("租期", "合同期限", "合同"):
+        if text.startswith(prefix):
+            text = text[len(prefix):].lstrip(":： ")
+    if not text:
+        return ""
+    return text if text.startswith("合同") else "合同" + text
 
 
 @dataclass(frozen=True)
@@ -112,7 +128,7 @@ class CoverRenderService:
             allow_video=is_video_cover_style(selected_style),
         )
 
-        property_type = display_property_type(listing.get("property_type") or "")
+        property_type = display_property_type(listing.get("property_subtype") or listing.get("property_type") or "")
         layout = display_layout(listing.get("layout") or "", property_type)
         floor = display_floor(listing.get("floor") or "", property_type)
         data = CoverRenderData(
@@ -150,42 +166,80 @@ class CoverRenderService:
             "data": data,
         }
         if self.renderer is render_cover:
-            render_kwargs["source_images"] = (
-                media.cover_gallery_paths or media.gallery_paths
-            )
-            render_kwargs["source_labels"] = media.cover_gallery_labels
-            template = str(getattr(media, "cover_template", "") or "")
-            if template:
-                render_kwargs["layout"] = template
-            # Use only the cover planner's approved photos. Do not promote
-            # rejected gallery images just to fill a four-photo collage.
-            approved_thumbs = tuple(media.cover_gallery_paths)
-            if approved_thumbs:
-                render_kwargs["source_images"] = approved_thumbs
-            elif media.cover_plan:
-                render_kwargs["source_images"] = ()
-            # Approved C-style cover: three or four substantial photo cells.
-            # Tall villa/exterior plans use the side hero so the building keeps
-            # its height; landscape apartment/living-room plans use a top hero.
-            if template != "single" and len(tuple(render_kwargs.get("source_images") or ())) >= 2:
-                vertical = template in {
-                    "villa_4x5", "villa_black_gold", "villa_compact", "mobile_collage_4x5"
-                } or (not template and not _is_apartment(data))
-                render_kwargs["layout"] = "ql_editorial_side" if vertical else "ql_editorial_top"
-                render_kwargs["source_images"] = tuple(render_kwargs["source_images"])[:3]
-            elif template != "single":
-                raise ValueError("cover_requires_3_approved_photos")
+            from .hero_collage_cover import HeroCoverData, channel_cover_style, render_hero_collage
+
+            gallery = [str(x) for x in (media.gallery_paths or ()) if str(x).strip()]
+            approved = [str(x) for x in (media.cover_gallery_paths or ()) if str(x).strip()]
+            photos: list[str] = []
+            seen: set[str] = set()
+            for candidate in [str(cover_source), *(approved or gallery)]:
+                if not candidate or not Path(candidate).is_file():
+                    continue
+                digest = hashlib.sha1(Path(candidate).read_bytes()).hexdigest()
+                if digest in seen:
+                    continue
+                seen.add(digest)
+                photos.append(candidate)
             planned = str(getattr(media, "cover_render_source", "") or "")
-            if planned and Path(planned).is_file():
-                # Bounded correction already ran in media preparation (shared with the bot album).
-                render_kwargs["source_image"] = planned
-            elif not template and not _is_apartment(data):
-                # Legacy media without a plan: level the villa walls; failure keeps the original.
-                straight = straighten_file(
-                    cover_source, target.parent / f"{public_id}_hero_straight.jpg"
-                )
-                if straight:
-                    render_kwargs["source_image"] = straight["path"]
+            hero = planned if planned and Path(planned).is_file() else str(cover_source)
+            size = ""
+            if facts.get("size_sqm") not in (None, ""):
+                size = f"{facts.get('size_sqm')}㎡"
+            highlights = [str(h) for h in (facts.get("highlights") or []) if str(h).strip()]
+            furniture = ""
+            for h in highlights:
+                if "家具" in h:
+                    furniture = h
+                    break
+            features = [h for h in highlights if h != furniture][:2]
+            payment = ""
+            contract = ""
+            if str(offer.get("offer_type") or "rent").strip().lower() == "rent":
+                payment = _clean_term(offer.get("payment_terms")) or _clean_term(offer.get("deposit_terms"))
+                contract = _normalize_contract_label(_clean_term(offer.get("contract_term")))
+            price_text = data.price_line()
+            suffix = ""
+            if price_text.endswith("/月"):
+                price_text, suffix = price_text[:-2], "/月"
+            project = str(listing.get("project_name") or "").strip()
+            area = str(listing.get("public_location_display") or listing.get("canonical_area_display") or "").strip()
+            generic = {"侨联地产", "侨联精选", "精选房源", "优质房源", "房源", "金边房源"}
+            title = project if project and project not in generic else area
+            requested = str(style or "").strip().lower()
+            style_key = channel_cover_style(requested if requested in {"navy_card", "dark_villa", "left_column", "ref1", "ref2", "ref3"} else None)
+            hero_data = HeroCoverData(
+                title=title,
+                layout=layout,
+                property_type=property_type,
+                price=price_text,
+                price_suffix=suffix,
+                size=size,
+                floor=floor,
+                furniture=furniture,
+                features=features,
+                payment=payment,
+                contract=contract,
+            )
+            target.parent.mkdir(parents=True, exist_ok=True)
+            rendered = render_hero_collage(
+                photos=photos,
+                output_path=str(target),
+                data=hero_data,
+                style=style_key,
+                total_photos=len(gallery) or len(photos),
+                hero_path=hero,
+            )
+            rendered_path = Path(rendered).expanduser().resolve()
+            if not rendered_path.is_file():
+                raise RuntimeError("cover_renderer_did_not_create_output")
+            return RenderedCover(
+                listing_id=str(listing_id),
+                offer_id=str(offer_id),
+                style=style_key,
+                source_image=str(cover_source),
+                output_path=str(rendered_path),
+                data=data,
+            )
         rendered = self.renderer(**render_kwargs)
         rendered_path = Path(rendered).expanduser().resolve()
         if not rendered_path.is_file():

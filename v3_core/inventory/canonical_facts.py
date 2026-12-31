@@ -177,6 +177,26 @@ def _extract_floor(text: str) -> tuple[str | None, list[dict[str, Any]]]:
     return None, []
 
 
+_DOT_THOUSANDS_RE = re.compile(
+    r"(?<![\d.,])(\d{1,3}(?:\.\d{3})+)(?=\s*(?:\$|usd|美金|美元)|\s*$|(?![\d.,\w]))",
+    flags=re.I,
+)
+
+
+def _normalize_dot_thousands(text: str) -> str:
+    """European-style thousands separators: 165.000$ -> 165000$, 1.800.000$ -> 1800000$.
+
+    Only groups of exactly three digits are joined, so decimals such as 1.5k or
+    13.20米 stay unchanged.
+    """
+    def repl(match: re.Match) -> str:
+        tail = text[match.end():match.end() + 6]
+        if re.match(r"\s*(?:米|m\b|㎡|平)", tail, flags=re.I):
+            return match.group(0)
+        return match.group(1).replace(".", "")
+    return _DOT_THOUSANDS_RE.sub(repl, text)
+
+
 def _to_usd(raw: str) -> int | None:
     value = str(raw or "").replace(",", "").strip().lower()
     m = re.search(r"(\d+(?:\.\d+)?)\s*(k)?", value)
@@ -189,6 +209,7 @@ def _to_usd(raw: str) -> int | None:
 
 
 def _extract_monthly_rent(text: str) -> tuple[int | None, str, list[dict[str, Any]], list[str]]:
+    text = _normalize_dot_thousands(text)
     current_candidates: list[tuple[int, str, int, int]] = []
     current_pattern = (
         r"(?:现价|现租金|现月租|优惠价|优惠出租|特价(?:出租|招租)|特价(?!出售|销售|售卖)|促销价)\s*[:：]?\s*"
@@ -216,8 +237,15 @@ def _extract_monthly_rent(text: str) -> tuple[int | None, str, list[dict[str, An
         # deposits, sale figures and utilities stay out of rent facts.
         r"(\d[\d,]*(?:\.\d+)?\s*k?)\s*(?:\$|usd|美金|美元)",
     )
+    sale_spans = [
+        (m.start(), m.end())
+        for m in re.finditer(r"(?:售价|出售价格|销售价格|销售价|卖价|出售价|sale\s*price)[^\n]*", text, flags=re.I)
+    ]
     for pattern in patterns:
         for m in re.finditer(pattern, text, flags=re.I):
+            # A sale figure on a 出售价格 line is not a competing monthly rent.
+            if any(start <= m.start(1) < end for start, end in sale_spans):
+                continue
             raw = m.group(1)
             parsed = _to_usd(raw)
             if parsed is not None:
@@ -243,6 +271,7 @@ def _extract_monthly_rent(text: str) -> tuple[int | None, str, list[dict[str, An
 
 
 def _extract_original_monthly_rent(text: str, current_rent: int | None) -> tuple[int | None, list[dict[str, Any]]]:
+    text = _normalize_dot_thousands(text)
     candidates: list[tuple[int, str, int, int]] = []
     pattern = (
         r"(?:原价|原租金|原月租|旧价|之前租金)\s*[:：]?\s*"
@@ -277,6 +306,7 @@ def _to_usd_sale(raw: str) -> int | None:
 
 
 def _extract_sale_price(text: str) -> tuple[int | None, str, list[dict[str, Any]], list[str]]:
+    text = _normalize_dot_thousands(text)
     candidates: list[tuple[int, str, int, int]] = []
     pattern = (
         r"(?:售价|出售价格|销售价格|销售价|卖价|sale\s*price)\s*[:：]?\s*"
@@ -300,7 +330,7 @@ def _extract_terms(text: str) -> tuple[dict[str, Any], dict[str, list[dict[str, 
     source = _normalize_cn_numbers(text)
     facts: dict[str, Any] = {"deposit_payment_terms": None, "deposit_months": None, "prepay_months": None, "contract_term_months": None, "contract_term_display": None}
     evidence: dict[str, list[dict[str, Any]]] = {key: [] for key in facts}
-    deposit = re.search(r"押\s*(\d{1,2})\s*(?:个?月)?\s*付\s*(\d{1,2})\s*(?:个?月)?", source, flags=re.I)
+    deposit = re.search(r"押\s*(\d{1,2})\s*(?:个?月)?\s*[/／]?\s*付\s*(\d{1,2})\s*(?:个?月)?", source, flags=re.I)
     if deposit:
         dep, prepay = int(deposit.group(1)), int(deposit.group(2))
         value = f"押{dep}付{prepay}"
@@ -315,7 +345,7 @@ def _extract_terms(text: str) -> tuple[dict[str, Any], dict[str, list[dict[str, 
             value = re.sub(r"\s+", "", generic_pay.group(1))
             facts["deposit_payment_terms"] = value
             evidence["deposit_payment_terms"].append(_evidence(value, "raw_payment_terms_without_deposit_marker", "medium", generic_pay.group(0), generic_pay.start(1), generic_pay.end(1)))
-    contract = re.search(r"(?:合同情况|签约合同|合同|租期|最短租期)\s*[:：]?\s*([0-9]+)\s*(年|个月|月)", source, flags=re.I)
+    contract = re.search(r"(?:合同情况|签约合同|合同期限|合同期|合同|租期|最短租期)\s*[:：]?\s*([0-9]+)\s*(年|个月|月)", source, flags=re.I)
     if contract:
         amount, unit = int(contract.group(1)), contract.group(2)
         months = amount * 12 if unit == "年" else amount

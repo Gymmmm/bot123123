@@ -101,7 +101,7 @@ def _views():
 
 @pytest.mark.asyncio
 async def test_find_home_shortcut_enters_guided_search_without_property_resolution():
-    assert BROADCAST_START_SHORTCUTS == frozenset({"find_home", "latest", "advisor", "budget", "appointments", "assurance", "service"})
+    assert BROADCAST_START_SHORTCUTS == frozenset({"find_home", "need", "latest", "advisor", "budget", "appointments", "assurance", "service"})
     message = FakeMessage()
     listings = FakeListings()
     context = _context("find_home")
