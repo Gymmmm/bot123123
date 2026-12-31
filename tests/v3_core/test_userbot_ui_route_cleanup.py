@@ -29,6 +29,7 @@ def test_public_command_menu_hides_retired_and_admin_entries():
     assert commands == [
         ("start", "回到首页"),
         ("find", "开始找房"),
+        ("mydemand", "我的找房需求"),
         ("appointments", "我的预约"),
         ("service", "侨联服务"),
     ]

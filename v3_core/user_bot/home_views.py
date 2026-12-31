@@ -70,6 +70,7 @@ def build_home_view(
     show_appointments: bool = False,
 ) -> HomeView:
     rows: list[tuple[HomeChoice, ...]] = [(HomeChoice("🔍 开始找房", "search"),)]
+    rows.append((HomeChoice("🔔 登记找房需求", "root", callback_data="v3d:start"),))
     clean_channel = str(channel_url or "").strip()
     contact = HomeChoice("💬 中文顾问", "contact")
     rows.append((HomeChoice("📢 最新房源", "root", url=clean_channel), contact) if clean_channel else (contact,))

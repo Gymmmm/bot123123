@@ -720,6 +720,14 @@ async def handle_v3_start(
 
     payload = str(args[0] or "").strip()
 
+    if payload == "need":
+        import os
+        from .demand_store import DemandRepository
+        from .demand_telegram import open_demand_entry
+        repo = DemandRepository(os.environ.get("DB_PATH") or "/opt/qiaolian_v3/runtime/data/qiaolian_dual_bot.db")
+        await open_demand_entry(update, context, repo)
+        return TelegramStartOutcome(handled=True, kind="demand_need", payload=payload)
+
     video_start = await _handle_video_start(
         update,
         context,

@@ -63,6 +63,7 @@ def public_command_menu() -> tuple[BotCommand, ...]:
     return (
         BotCommand("start", "回到首页"),
         BotCommand("find", "开始找房"),
+        BotCommand("mydemand", "我的找房需求"),
         BotCommand("appointments", "我的预约"),
         BotCommand("service", "侨联服务"),
     )
@@ -403,6 +404,12 @@ def build_v3_user_bot_application(
         await remove_legacy_reply_keyboard(update, context)
         await _run_start_payload(update, context)
 
+    async def mydemand(update, context):
+        runtime_state.heartbeat("user", state="running", event=True)
+        from .demand_store import DemandRepository
+        from .demand_telegram import mydemand_command
+        await mydemand_command(update, context, DemandRepository(config.db_path))
+
     async def find(update, context):
         runtime_state.heartbeat("user", state="running", event=True)
         await remove_legacy_reply_keyboard(update, context)
@@ -527,6 +534,10 @@ def build_v3_user_bot_application(
         runtime_state.heartbeat("user", state="running", event=True)
         await remove_legacy_reply_keyboard(update, context)
         message = getattr(update, "effective_message", None)
+        from .demand_store import DemandRepository
+        from .demand_telegram import handle_demand_text
+        if await handle_demand_text(update, context, DemandRepository(config.db_path), deps.admins):
+            return
         legacy_action = legacy_reply_text_action(getattr(message, "text", "") if message is not None else "")
         if legacy_action is not None:
             await _run_start_payload(update, context, legacy_start_payload(legacy_action))
@@ -597,6 +608,7 @@ def build_v3_user_bot_application(
         logger.exception("V3 User Bot update failed", exc_info=error)
 
     app.add_handler(CommandHandler("start", start), group=0)
+    app.add_handler(CommandHandler("mydemand", mydemand), group=0)
     app.add_handler(CommandHandler("find", find), group=0)
     app.add_handler(CommandHandler("appointments", appointments), group=0)
     app.add_handler(CommandHandler("service", service), group=0)
@@ -617,6 +629,12 @@ def build_v3_user_bot_application(
         ),
         group=0,
     )
+    async def demand_callbacks(update, context):
+        from .demand_store import DemandRepository
+        from .demand_telegram import handle_demand_callback
+        await handle_demand_callback(update, context, DemandRepository(config.db_path), deps.admins)
+
+    app.add_handler(CallbackQueryHandler(demand_callbacks, pattern=r"^v3d:"), group=0)
     app.add_handler(CallbackQueryHandler(callbacks, pattern=r"^v3u:"), group=0)
     app.add_handler(
         CallbackQueryHandler(
@@ -632,6 +650,27 @@ def build_v3_user_bot_application(
     app.add_error_handler(errors)
     if app.job_queue is not None:
         app.job_queue.run_repeating(heartbeat, interval=30, first=5, name="v3_user_runtime_heartbeat")
+
+        async def demand_push_tick(context):
+            import os
+            from .demand_store import DemandRepository
+            from .demand_telegram import run_demand_push
+            channel = str(os.getenv("CHANNEL_ID") or "").strip()
+            if not channel:
+                return
+            try:
+                results = await run_demand_push(
+                    context.bot,
+                    DemandRepository(config.db_path),
+                    channel_chat_id=channel,
+                    bot_username=config.user_bot_username,
+                )
+                for item in results:
+                    logger.info("demand push %s", item)
+            except Exception:
+                logger.exception("demand push tick failed")
+
+        app.job_queue.run_repeating(demand_push_tick, interval=60, first=20, name="v3_demand_push_tick")
         if lease_reminder_handler is not None:
             app.job_queue.run_daily(
                 lease_reminder_handler,
