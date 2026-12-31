@@ -216,6 +216,62 @@ class CoverRenderService:
             env_style = str(os.environ.get("QIAOLIAN_CHANNEL_COVER_STYLE", "") or "").strip().lower()
             old_styles = {"navy_card", "dark_villa", "left_column", "ref1", "ref2", "ref3", "navy", "dark", "left"}
             use_old = requested in old_styles or (not requested and env_style in old_styles)
+            editorial_styles = {"editorial", "editorial_45", "editorial45"}
+            float_styles = {"float_ticket", "ticket", "fupiao"}
+            variant = requested if requested in editorial_styles | float_styles else ""
+            if not variant and not requested and env_style in editorial_styles | float_styles:
+                variant = env_style
+            if variant and not use_old:
+                from .editorial_price_cover import render_editorial_cover, render_float_ticket_cover
+                labels = {}
+                for item in (getattr(media, "cover_plan", None) or {}).get("photos") or []:
+                    if isinstance(item, dict) and item.get("path"):
+                        labels[str(item["path"])] = str(item.get("room_type") or "")
+                kind = property_kind(
+                    property_type,
+                    listing.get("property_type"),
+                    listing.get("property_subtype"),
+                    listing.get("display_title"),
+                )
+                location = str(listing.get("public_location_display") or listing.get("canonical_area_display") or "").strip()
+                hero_data = HeroCoverData(
+                    title=title,
+                    layout=layout,
+                    property_type=property_type,
+                    price=price_text,
+                    price_suffix=suffix,
+                    size=size,
+                    floor=floor,
+                    furniture=furniture,
+                    features=features,
+                    payment=payment,
+                    contract=contract,
+                    location=location or title,
+                )
+                renderer = render_editorial_cover if variant in editorial_styles else render_float_ticket_cover
+                stored = "editorial_45" if variant in editorial_styles else "float_ticket"
+                target.parent.mkdir(parents=True, exist_ok=True)
+                rendered = renderer(
+                    photos=photos,
+                    output_path=str(target),
+                    data=hero_data,
+                    style=variant,
+                    total_photos=len(gallery) or len(photos),
+                    hero_path=hero,
+                    labels=labels,
+                    kind=kind,
+                )
+                rendered_path = Path(rendered).expanduser().resolve()
+                if not rendered_path.is_file():
+                    raise RuntimeError("cover_renderer_did_not_create_output")
+                return RenderedCover(
+                    listing_id=str(listing_id),
+                    offer_id=str(offer_id),
+                    style=stored,
+                    source_image=str(cover_source),
+                    output_path=str(rendered_path),
+                    data=data,
+                )
             if not use_old:
                 labels = {}
                 for item in (getattr(media, "cover_plan", None) or {}).get("photos") or []:

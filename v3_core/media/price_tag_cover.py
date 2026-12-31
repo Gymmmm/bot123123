@@ -5,10 +5,13 @@ left price tag (月租 / big price / 押付 · 合同), right type, location and
 The 侨联 lockup sits top-left on the photo, same as the navy collage.
 
 Layouts
-* apartment: default apt_grid is 上3下4, living room is the wide middle photo
-  of the top row. apt_wide is the alternate reading: one wide living-room hero
-  across the top, up to 4 thumbnails below.
-* villa: tall exterior hero (~68% of the photo area), thumbnail row underneath.
+* apartment: landscape canvas. Living room is the large hero on the left
+  (~2/3), with 1-3 smaller photos stacked on the right. 3 photos total by
+  default when forced, otherwise 4 when the album has enough photos.
+* villa: portrait canvas, tall exterior hero, plus 2-3 thumbnails.
+  Portrait exteriors stay tall in the center with thumbnails beside them.
+
+Only 3 or 4 photos are drawn. The full album stays on the photos button.
 
 Fewer photos drop cells instead of leaving blanks. Missing facts are omitted.
 """
@@ -37,13 +40,17 @@ from .hero_collage_cover import (
     _tw,
 )
 
-CANVAS = (1080, 1350)
+CANVAS = (1080, 1350)  # 4:5 portrait, including the navy block
+APT_CANVAS = (1500, 1000)  # 3:2 landscape, including the navy block
+APT_BLOCK_H = 280
 GAP = 6
 BLOCK_H = 292
 
 STYLE_PRICE = "price_tag"
 STYLE_APT_WIDE = "price_tag_apt_wide"
 STYLE_APT_GRID = "price_tag_apt_grid"
+STYLE_THREE = "price_tag_3"
+STYLE_FOUR = "price_tag_4"
 PRICE_STYLES = (STYLE_PRICE, STYLE_APT_WIDE, STYLE_APT_GRID)
 PRICE_ALIASES = {
     "price_tag": STYLE_PRICE,
@@ -54,6 +61,10 @@ PRICE_ALIASES = {
     "apt_wide": STYLE_APT_WIDE,
     "price_tag_apt_grid": STYLE_APT_GRID,
     "apt_grid": STYLE_APT_GRID,
+    "price_tag_3": STYLE_THREE,
+    "three": STYLE_THREE,
+    "price_tag_4": STYLE_FOUR,
+    "four": STYLE_FOUR,
 }
 
 VILLA_WORDS = ("别墅", "双拼", "独栋", "联排", "排屋", "villa")
@@ -215,24 +226,25 @@ def _terms(data: HeroCoverData) -> str:
     return " · ".join(p for p in (_clean(data.payment, 12), _clean(data.contract, 12)) if p)
 
 
-def _draw_block(canvas, data: HeroCoverData, kind: str) -> None:
+def _draw_block(canvas, data: HeroCoverData, kind: str, block_h: int | None = None) -> None:
     W, H = canvas.size
-    y0 = H - BLOCK_H
-    grad = Image.new("RGB", (W, BLOCK_H), NAVY_DEEP)
+    y0 = H - (BLOCK_H if block_h is None else block_h)
+    bh = BLOCK_H if block_h is None else block_h
+    grad = Image.new("RGB", (W, bh), NAVY_DEEP)
     px = grad.load()
-    for y in range(BLOCK_H):
-        t = y / max(1, BLOCK_H - 1)
+    for y in range(bh):
+        t = y / max(1, bh - 1)
         color = tuple(int(NAVY_DEEP[i] * (1 - t) + NAVY[i] * t) for i in range(3))
         for x in range(W):
             px[x, y] = color
     canvas.paste(grad, (0, y0))
     split = 455
-    left = Image.new("RGB", (split, BLOCK_H), (10, 20, 50))
+    left = Image.new("RGB", (split, bh), (10, 20, 50))
     lp = left.load()
     for x in range(split):
         t = x / max(1, split - 1)
         color = tuple(int((8, 16, 42)[i] * (1 - t) + (18, 34, 78)[i] * t) for i in range(3))
-        for y in range(BLOCK_H):
+        for y in range(bh):
             lp[x, y] = color
     canvas.paste(left, (0, y0))
     d = ImageDraw.Draw(canvas)
@@ -300,16 +312,89 @@ def _unique_photos(photos: Iterable[str]) -> list:
     return ordered
 
 
-def _layout_name(kind: str, style: str, count: int) -> str:
-    if style == STYLE_APT_WIDE:
-        return "apt_wide"
-    if style == STYLE_APT_GRID:
-        return "apt_grid" if count >= 5 else "apt_wide"
-    if kind == "villa":
-        return "villa_tall"
-    if count >= 5:
-        return "apt_grid"
-    return "apt_wide"
+def _wanted_count(style: str, available: int) -> int:
+    if style == STYLE_THREE:
+        return min(3, available)
+    if style == STYLE_FOUR:
+        return min(4, available)
+    if available >= 4:
+        return 4
+    return available
+
+
+def _pick_by_rooms(paths: list, labels: dict, rooms: tuple, limit: int, exclude: set) -> list:
+    chosen = []
+    used = set(exclude)
+    for room in rooms:
+        if len(chosen) >= limit:
+            break
+        for path in paths:
+            if path in used or _source_stem(path) in used:
+                continue
+            if _label_for(path, labels) == room:
+                chosen.append(path)
+                used.add(path)
+                used.add(_source_stem(path))
+                break
+    used_rooms = {_label_for(p, labels) for p in chosen}
+    for path in paths:
+        if path in exclude or _source_stem(path) in exclude:
+            used_rooms.add(_label_for(path, labels))
+    for path in paths:
+        if len(chosen) >= limit:
+            break
+        if path in used or _source_stem(path) in used:
+            continue
+        room = _label_for(path, labels)
+        if room in {"卫生间", "停车位", "外观", "入口"} and len(chosen) + 1 < limit:
+            continue
+        if room and room in used_rooms:
+            continue
+        chosen.append(path)
+        used_rooms.add(room)
+        used.add(path)
+        used.add(_source_stem(path))
+    if len(chosen) < limit:
+        for path in paths:
+            if len(chosen) >= limit:
+                break
+            if path in used or _source_stem(path) in used:
+                continue
+            chosen.append(path)
+            used.add(path)
+    return chosen
+
+
+def _column_boxes(x0, y0, x1, y1, count: int) -> list:
+    if count <= 0:
+        return []
+    boxes = []
+    h = (y1 - y0 - GAP * (count - 1)) // count
+    for i in range(count):
+        top = y0 + i * (h + GAP)
+        bottom = y1 if i == count - 1 else top + h
+        boxes.append((x0, top, x1, bottom))
+    return boxes
+
+
+def _count_pill(canvas, total: int) -> None:
+    if total <= 0:
+        return
+    label = "共" + str(total) + "张实拍"
+    d = ImageDraw.Draw(canvas)
+    font = _font("medium", 30)
+    tw = _tw(d, label, font)
+    pad_x, pad_y = 22, 12
+    w, h = tw + pad_x * 2, 30 + pad_y * 2
+    x1 = canvas.width - 28
+    x0 = x1 - w
+    y0 = 28
+    pill = Image.new("RGBA", (w, h), (8, 14, 36, 165))
+    mask = Image.new("L", (w, h), 0)
+    ImageDraw.Draw(mask).rounded_rectangle((0, 0, w - 1, h - 1), h // 2, fill=255)
+    canvas.paste(pill.convert("RGB"), (x0, y0), mask)
+    d = ImageDraw.Draw(canvas)
+    d.text((x0 + pad_x, y0 + pad_y - 4), label, font=font, fill=WHITE)
 
 
 def render_price_tag_cover(
@@ -344,97 +429,77 @@ def render_price_tag_cover(
     labels = dict(labels or {})
     style_key = resolve_price_style(style)
     kind_key = kind or property_kind(data.property_type, data.title, data.layout)
-    layout = _layout_name(kind_key, style_key, len(ordered))
-
-    W, H = CANVAS
-    photo_bottom = H - BLOCK_H
-    canvas = Image.new("RGB", CANVAS, (255, 255, 255))
     total = int(total_photos or len(ordered))
+    want = _wanted_count(style_key, len(ordered))
 
-    if layout == "villa_tall":
+    if kind_key == "villa":
+        canvas_size = CANVAS
+        block_h = BLOCK_H
+    else:
+        canvas_size = APT_CANVAS
+        block_h = APT_BLOCK_H
+    W, H = canvas_size
+    photo_bottom = H - block_h
+    canvas = Image.new("RGB", canvas_size, (255, 255, 255))
+
+    if kind_key == "villa":
         hero = choose_exterior(ordered, labels, hero_path)
-        rest = [p for p in ordered if not _same(p, hero)]
-        thumbs = rest[:4]
+        support_n = max(0, want - 1)
+        thumbs = _pick_by_rooms(
+            ordered,
+            labels,
+            ("客厅", "卧室", "厨房", "庭院", "泳池", "景观", "阳台"),
+            support_n,
+            {hero, _source_stem(hero)},
+        )
         if thumbs and _aspect(hero) < 0.95:
-            # Portrait exterior: keep the facade tall and uncropped in the center,
-            # with supporting photos in the side columns and, if needed, below.
             side_w = int(W * 0.24)
             center = (side_w + GAP, 0, W - side_w - GAP, photo_bottom)
             _paste_cell(canvas, hero, center, hero=False)
-            left_imgs = thumbs[:2]
-            right_imgs = thumbs[2:4]
+            if len(thumbs) == 1:
+                left_imgs, right_imgs = thumbs, []
+            elif len(thumbs) == 2:
+                left_imgs, right_imgs = thumbs[:1], thumbs[1:]
+            else:
+                left_imgs, right_imgs = thumbs[:2], thumbs[2:]
             if left_imgs:
-                boxes = []
-                n = len(left_imgs)
-                h = (photo_bottom - GAP * (n - 1)) // n
-                for i in range(n):
-                    top = i * (h + GAP)
-                    bottom = photo_bottom if i == n - 1 else top + h
-                    boxes.append((0, top, side_w, bottom))
-                for box, path in zip(boxes, left_imgs):
+                for box, path in zip(_column_boxes(0, 0, side_w, photo_bottom, len(left_imgs)), left_imgs):
                     _paste_cell(canvas, path, box)
             if right_imgs:
-                n = len(right_imgs)
-                h = (photo_bottom - GAP * (n - 1)) // n
-                boxes = []
-                for i in range(n):
-                    top = i * (h + GAP)
-                    bottom = photo_bottom if i == n - 1 else top + h
-                    boxes.append((W - side_w, top, W, bottom))
-                for box, path in zip(boxes, right_imgs):
+                for box, path in zip(_column_boxes(W - side_w, 0, W, photo_bottom, len(right_imgs)), right_imgs):
                     _paste_cell(canvas, path, box)
-                _badge_count(canvas, boxes[-1], max(0, total - (1 + len(thumbs))))
-            elif left_imgs:
-                pass
         elif thumbs:
             hero_h = int(photo_bottom * 0.68)
             _paste_cell(canvas, hero, (0, 0, W, hero_h), hero=True)
             boxes = _row_boxes(0, hero_h + GAP, W, photo_bottom, [1] * len(thumbs))
             for box, path in zip(boxes, thumbs):
                 _paste_cell(canvas, path, box)
-            shown = 1 + len(thumbs)
-            _badge_count(canvas, boxes[-1], max(0, total - shown))
         else:
             _paste_cell(canvas, hero, (0, 0, W, photo_bottom), hero=True)
-    elif layout == "apt_grid":
-        living = choose_living_room(ordered, labels, hero_path)
-        rest = [p for p in ordered if not _same(p, living)]
-        top_side = rest[:2]
-        bottom = rest[2:6]
-        top_h = int((photo_bottom - GAP) * 0.56)
-        cells = []
-        if len(top_side) >= 1:
-            cells.append((top_side[0], 0.78))
-        cells.append((living, 1.7 if top_side else 3.0))
-        if len(top_side) >= 2:
-            cells.append((top_side[1], 0.78))
-        boxes = _row_boxes(0, 0, W, top_h, [w for _, w in cells])
-        for box, (path, _) in zip(boxes, cells):
-            _paste_cell(canvas, path, box, hero=_same(path, living))
-        shown = len(cells)
-        if bottom:
-            boxes_b = _row_boxes(0, top_h + GAP, W, photo_bottom, [1] * len(bottom))
-            for box, path in zip(boxes_b, bottom):
-                _paste_cell(canvas, path, box)
-            shown += len(bottom)
-            _badge_count(canvas, boxes_b[-1], max(0, total - shown))
     else:
         living = choose_living_room(ordered, labels, hero_path)
-        rest = [p for p in ordered if not _same(p, living)]
-        thumbs = rest[:4]
+        support_n = max(0, want - 1)
+        thumbs = _pick_by_rooms(
+            ordered,
+            labels,
+            ("卧室", "厨房", "景观", "阳台", "泳池"),
+            support_n,
+            {living, _source_stem(living)},
+        )
         if thumbs:
-            hero_h = int(photo_bottom * 0.66)
-            _paste_cell(canvas, living, (0, 0, W, hero_h), hero=True)
-            boxes = _row_boxes(0, hero_h + GAP, W, photo_bottom, [1] * len(thumbs))
+            hero_w = int(W * 0.68)
+            _paste_cell(canvas, living, (0, 0, hero_w, photo_bottom), hero=False)
+            boxes = _column_boxes(hero_w + GAP, 0, W, photo_bottom, len(thumbs))
             for box, path in zip(boxes, thumbs):
                 _paste_cell(canvas, path, box)
-            shown = 1 + len(thumbs)
-            _badge_count(canvas, boxes[-1], max(0, total - shown))
         else:
-            _paste_cell(canvas, living, (0, 0, W, photo_bottom), hero=True)
+            _paste_cell(canvas, living, (0, 0, W, photo_bottom), hero=False)
 
     _logo_on_photo(canvas)
-    _draw_block(canvas, data, kind_key)
+    _count_pill(canvas, total)
+    # Keep the navy price block height consistent with the previous portrait block
+    # by drawing it at the bottom of whichever canvas this layout uses.
+    _draw_block(canvas, data, kind_key, block_h)
     target = Path(output_path)
     target.parent.mkdir(parents=True, exist_ok=True)
     if target.suffix.lower() in {".jpg", ".jpeg"}:

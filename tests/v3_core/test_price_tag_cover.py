@@ -35,12 +35,15 @@ def test_price_tag_layouts_render(tmp_path):
         contract="合同1年",
         furniture="家具家电全",
     )
-    for style, kind in (
-        ("price_tag", "apartment"),
-        ("price_tag_apt_wide", "apartment"),
-        ("price_tag_apt_grid", "apartment"),
-        ("price_tag", "villa"),
-    ):
+    expected = {
+        ("price_tag", "apartment"): (1500, 1000),
+        ("price_tag_apt_wide", "apartment"): (1500, 1000),
+        ("price_tag_apt_grid", "apartment"): (1500, 1000),
+        ("price_tag_3", "apartment"): (1500, 1000),
+        ("price_tag_4", "apartment"): (1500, 1000),
+        ("price_tag", "villa"): (1080, 1350),
+    }
+    for style, kind in expected:
         out = tmp_path / f"{style}_{kind}.jpg"
         render_price_tag_cover(
             photos=photos,
@@ -52,9 +55,9 @@ def test_price_tag_layouts_render(tmp_path):
             total_photos=len(photos),
         )
         with Image.open(out) as image:
-            assert image.size == (1080, 1350)
+            assert image.size == expected[(style, kind)]
     few = photos[:3]
     out = tmp_path / "few.jpg"
     render_price_tag_cover(photos=few, output_path=out, data=data, style="price_tag", kind="apartment", total_photos=3)
     with Image.open(out) as image:
-        assert image.size == (1080, 1350)
+        assert image.size == (1500, 1000)

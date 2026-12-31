@@ -247,4 +247,4 @@ def test_production_cover_rejects_fewer_than_three_approved_photos(tmp_path):
         media=media,
     )
     with Image.open(rendered_few.output_path) as image:
-        assert image.size == (1080, 1350)
+        assert image.size == (1500, 1000)
