@@ -87,11 +87,19 @@ def _same(a: str, b: str) -> bool:
         return str(a) == str(b)
 
 
+def _source_stem(path: str) -> str:
+    stem = Path(path).stem
+    for suffix in ("_interior_corrected", "_exterior_corrected"):
+        if stem.endswith(suffix):
+            stem = stem[: -len(suffix)]
+    return stem
+
+
 def _label_for(path: str, labels: dict) -> str:
     if path in labels:
         return str(labels[path] or "")
     name = Path(path).name
-    stem = Path(path).stem
+    stem = _source_stem(path)
     for key, value in labels.items():
         if Path(str(key)).name == name or Path(str(key)).stem == stem:
             return str(value or "")
@@ -110,7 +118,11 @@ def _aspect(path: str) -> float:
     return image.width / image.height
 
 
-def choose_living_room(paths: list, labels: dict) -> str:
+def choose_living_room(paths: list, labels: dict, preferred: str | None = None) -> str:
+    if preferred and _label_for(preferred, labels) == "客厅":
+        for p in paths:
+            if _same(p, preferred) or _source_stem(p) == _source_stem(preferred):
+                return p
     living = [p for p in paths if _label_for(p, labels) == "客厅"]
     pool = living or [
         p for p in paths
@@ -312,8 +324,21 @@ def render_price_tag_cover(
     kind: str | None = None,
 ) -> str:
     ordered = _unique_photos(photos)
-    if hero_path and _open(hero_path) is not None and not any(_same(hero_path, p) for p in ordered):
-        ordered = [str(hero_path)] + ordered
+    if hero_path and _open(hero_path) is not None:
+        hero_key = str(hero_path)
+        hero_stem = _source_stem(hero_key)
+        replaced = False
+        cleaned = []
+        for p in ordered:
+            if _same(p, hero_key) or _source_stem(p) == hero_stem:
+                if not replaced:
+                    cleaned.append(hero_key)
+                    replaced = True
+                continue
+            cleaned.append(p)
+        if not replaced:
+            cleaned = [hero_key] + cleaned
+        ordered = cleaned
     if not ordered:
         raise ValueError("cover_no_usable_images")
     labels = dict(labels or {})
@@ -372,7 +397,7 @@ def render_price_tag_cover(
         else:
             _paste_cell(canvas, hero, (0, 0, W, photo_bottom), hero=True)
     elif layout == "apt_grid":
-        living = choose_living_room(ordered, labels)
+        living = choose_living_room(ordered, labels, hero_path)
         rest = [p for p in ordered if not _same(p, living)]
         top_side = rest[:2]
         bottom = rest[2:6]
@@ -394,7 +419,7 @@ def render_price_tag_cover(
             shown += len(bottom)
             _badge_count(canvas, boxes_b[-1], max(0, total - shown))
     else:
-        living = choose_living_room(ordered, labels)
+        living = choose_living_room(ordered, labels, hero_path)
         rest = [p for p in ordered if not _same(p, living)]
         thumbs = rest[:4]
         if thumbs:
