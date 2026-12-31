@@ -200,9 +200,9 @@ def test_production_cover_uses_clean_composite_sources_not_branded_gallery(tmp_p
         media=media,
     )
     with Image.open(result.output_path).convert("RGB") as rendered:
-        assert rendered.size == (1500, 1000)
-        assert result.style == 'navy_card'
-        pixels = [rendered.getpixel((x, y)) for x in range(0, 1500, 10) for y in range(0, 1000, 10)]
+        assert rendered.size == (1080, 1350)
+        assert result.style == 'price_tag'
+        pixels = [rendered.getpixel((x, y)) for x in range(0, 1080, 10) for y in range(0, 1350, 10)]
     def close(px, target):
         return all(abs(px[i] - target[i]) <= 12 for i in range(3))
     # Approved clean supporting photos (green, yellow) are used; the rejected blue gallery file is not.
@@ -247,4 +247,4 @@ def test_production_cover_rejects_fewer_than_three_approved_photos(tmp_path):
         media=media,
     )
     with Image.open(rendered_few.output_path) as image:
-        assert image.size == (1500, 1000)
+        assert image.size == (1080, 1350)

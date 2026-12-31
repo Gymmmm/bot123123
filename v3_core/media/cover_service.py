@@ -206,7 +206,68 @@ class CoverRenderService:
             generic = {"侨联地产", "侨联精选", "精选房源", "优质房源", "房源", "金边房源"}
             title = project if project and project not in generic else area
             requested = str(style or "").strip().lower()
-            style_key = channel_cover_style(requested if requested in {"navy_card", "dark_villa", "left_column", "ref1", "ref2", "ref3"} else None)
+            from .price_tag_cover import (
+                is_price_tag_style,
+                property_kind,
+                render_price_tag_cover,
+                resolve_price_style,
+            )
+            import os
+            env_style = str(os.environ.get("QIAOLIAN_CHANNEL_COVER_STYLE", "") or "").strip().lower()
+            old_styles = {"navy_card", "dark_villa", "left_column", "ref1", "ref2", "ref3", "navy", "dark", "left"}
+            use_old = requested in old_styles or (not requested and env_style in old_styles)
+            if not use_old:
+                labels = {}
+                for item in (getattr(media, "cover_plan", None) or {}).get("photos") or []:
+                    if isinstance(item, dict) and item.get("path"):
+                        labels[str(item["path"])] = str(item.get("room_type") or "")
+                chosen = requested if is_price_tag_style(requested) else (env_style if is_price_tag_style(env_style) else "price_tag")
+                price_style = resolve_price_style(chosen)
+                kind = property_kind(
+                    property_type,
+                    listing.get("property_type"),
+                    listing.get("property_subtype"),
+                    listing.get("display_title"),
+                )
+                location = str(listing.get("public_location_display") or listing.get("canonical_area_display") or "").strip()
+                hero_data = HeroCoverData(
+                    title=title,
+                    layout=layout,
+                    property_type=property_type,
+                    price=price_text,
+                    price_suffix=suffix,
+                    size=size,
+                    floor=floor,
+                    furniture=furniture,
+                    features=features,
+                    payment=payment,
+                    contract=contract,
+                    location=location or title,
+                )
+                target.parent.mkdir(parents=True, exist_ok=True)
+                rendered = render_price_tag_cover(
+                    photos=photos,
+                    output_path=str(target),
+                    data=hero_data,
+                    style=price_style,
+                    total_photos=len(gallery) or len(photos),
+                    hero_path=hero,
+                    labels=labels,
+                    kind=kind,
+                )
+                rendered_path = Path(rendered).expanduser().resolve()
+                if not rendered_path.is_file():
+                    raise RuntimeError("cover_renderer_did_not_create_output")
+                stored = price_style if price_style != "price_tag" else "price_tag"
+                return RenderedCover(
+                    listing_id=str(listing_id),
+                    offer_id=str(offer_id),
+                    style=stored,
+                    source_image=str(cover_source),
+                    output_path=str(rendered_path),
+                    data=data,
+                )
+            style_key = channel_cover_style(requested if requested in old_styles else None)
             hero_data = HeroCoverData(
                 title=title,
                 layout=layout,

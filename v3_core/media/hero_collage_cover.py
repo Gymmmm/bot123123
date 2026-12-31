@@ -70,6 +70,7 @@ class HeroCoverData:
     features: list = field(default_factory=list)
     payment: str = ""
     contract: str = ""
+    location: str = ""
 
 
 def _clean(value: object, limit: int = 40) -> str:
